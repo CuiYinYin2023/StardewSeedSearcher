@@ -109,6 +109,13 @@ body {
     margin-bottom: 20px;
 }
 
+.seed-source-fields {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
+}
+
 .form-group label {
     display: block;
     font-weight: 600;
@@ -400,15 +407,112 @@ body {
     border-left: 4px solid #388e3c;
 }
 
-.connection-status {
+.connection-tools {
     position: fixed;
     top: 20px;
     right: 20px;
+    width: 160px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+}
+
+.connection-status,
+.seed-import-button,
+.seed-import-selection {
     padding: 10px 20px;
     border-radius: 20px;
     font-size: 0.9em;
     font-weight: 600;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+}
+
+.seed-import-button,
+.seed-import-selection {
+    background: #f0f7ef;
+    color: #2e6338;
+}
+
+.seed-import-button {
+    border: 0;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.seed-import-button:hover:not(:disabled),
+.seed-import-remove:hover:not(:disabled) {
+    background: #dceede;
+}
+
+.seed-import-button:focus-visible,
+.seed-import-remove:focus-visible {
+    outline: 2px solid #2e6338;
+    outline-offset: 2px;
+}
+
+.seed-import-button:disabled,
+.seed-import-remove:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+
+.seed-import-selection {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 6px 7px 6px 12px;
+}
+
+.seed-import-selection[hidden] {
+    display: none;
+}
+
+.seed-import-selection span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.seed-import-remove {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.seed-import-error {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: #fff1eb;
+    color: #8c2724;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
+.seed-import-error:empty {
+    padding: 0;
+}
+
+@media (max-width: 1280px) {
+    .connection-tools {
+        position: static;
+        width: auto;
+        margin-bottom: 12px;
+    }
+
+    .seed-import-selection,
+    .seed-import-error {
+        max-width: 240px;
+    }
 }
 
 .connection-status.connected {
@@ -812,6 +916,7 @@ body {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
     z-index: 3000;
     opacity: 0;
+    pointer-events: none;
     transition: opacity 0.3s;
 }
 
