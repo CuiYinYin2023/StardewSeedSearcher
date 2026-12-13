@@ -17,6 +17,8 @@ let monsterLevelConditions = [];
 let nextMonsterLevelIndex = 1;
 
 let ALL_CART_ITEM_NAMES = [];
+let booksellerSeasonPairs = [];
+let loadingBooksellerDays = false;
 
 const elements = {
     form: document.getElementById('searchForm'),
@@ -52,6 +54,11 @@ const elements = {
 
     desertFestivalEnabled: document.getElementById('desertFestivalEnabled'),
     desertFestivalConfig: document.getElementById('desertFestivalConfig'),
+    booksellerEnabled: document.getElementById('booksellerEnabled'),
+    booksellerConfig: document.getElementById('booksellerConfig'),
+    booksellerConditions: document.getElementById('booksellerConditions'),
+    addBooksellerCondition: document.getElementById('addBooksellerCondition'),
+    booksellerStatus: document.getElementById('booksellerStatus'),
     requireJas: document.getElementById('requireJas'),
     requireLeah: document.getElementById('requireLeah'),
 
@@ -163,6 +170,93 @@ elements.desertFestivalEnabled.addEventListener('change', (e) => {
     elements.desertFestivalConfig.style.display = e.target.checked ? 'block' : 'none';
     elements.desertFestivalConfig.querySelectorAll('input, select').forEach(el => el.disabled = !e.target.checked);
 });
+
+function updateBooksellerSecondDay(row) {
+    const pairs = booksellerSeasonPairs[row.querySelector('.bookseller-season').value] ?? [];
+    const firstDay = Number(row.querySelector('.bookseller-first-day').value);
+    const secondDaySelect = row.querySelector('.bookseller-second-day');
+    const compatibleDays = pairs.filter(pair => pair.includes(firstDay))
+        .map(pair => pair.find(day => day !== firstDay))
+        .sort((a, b) => a - b);
+    const previousDay = secondDaySelect.value;
+    secondDaySelect.replaceChildren(new Option('不限', ''),
+        ...compatibleDays.map(day => new Option(`${day} 日`, day)));
+    secondDaySelect.disabled = compatibleDays.length === 0;
+    if (compatibleDays.includes(Number(previousDay))) secondDaySelect.value = previousDay;
+}
+
+function updateBooksellerDays(row) {
+    const pairs = booksellerSeasonPairs[row.querySelector('.bookseller-season').value] ?? [];
+    const days = [...new Set(pairs.flat())].sort((a, b) => a - b);
+    row.querySelector('.bookseller-first-day').replaceChildren(new Option('请选择', ''),
+        ...days.map(day => new Option(`${day} 日`, day)));
+    row.querySelector('.bookseller-second-day').value = '';
+    updateBooksellerSecondDay(row);
+}
+
+function updateBooksellerRemoveButtons() {
+    const rows = elements.booksellerConditions.children;
+    for (const row of rows) row.querySelector('.btn-remove').hidden = rows.length === 1;
+}
+
+function addBooksellerCondition() {
+    const template = document.getElementById('booksellerConditionTemplate');
+    const row = template.content.firstElementChild.cloneNode(true);
+    row.querySelector('.bookseller-season').addEventListener('change', () => updateBooksellerDays(row));
+    row.querySelector('.bookseller-first-day').addEventListener('change', () => updateBooksellerSecondDay(row));
+    row.querySelector('.btn-remove').addEventListener('click', () => {
+        row.remove();
+        updateBooksellerRemoveButtons();
+        elements.addBooksellerCondition.focus();
+    });
+    elements.booksellerConditions.appendChild(row);
+    updateBooksellerDays(row);
+    updateBooksellerRemoveButtons();
+}
+
+async function loadBooksellerDays() {
+    if (booksellerSeasonPairs.length > 0 || loadingBooksellerDays) return;
+
+    loadingBooksellerDays = true;
+    elements.booksellerStatus.hidden = false;
+    elements.booksellerStatus.textContent = '正在加载书商日期…';
+    try {
+        const response = await fetch('http://localhost:5000/api/bookseller-days');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        booksellerSeasonPairs = await response.json();
+        for (const row of elements.booksellerConditions.children) updateBooksellerDays(row);
+        elements.booksellerStatus.hidden = true;
+    } catch (error) {
+        console.error('加载书商日期失败:', error);
+        elements.booksellerStatus.textContent = '无法加载书商日期。连接后端后可重新启用筛选。';
+    } finally {
+        loadingBooksellerDays = false;
+    }
+}
+
+function getBooksellerConditions() {
+    if (!elements.booksellerEnabled.checked) return [];
+
+    return Array.from(elements.booksellerConditions.children, row => {
+        const secondDay = row.querySelector('.bookseller-second-day').value;
+        return {
+            year: row.querySelector('.bookseller-year').valueAsNumber,
+            season: Number(row.querySelector('.bookseller-season').value),
+            firstDay: Number(row.querySelector('.bookseller-first-day').value),
+            secondDay: secondDay ? Number(secondDay) : null
+        };
+    });
+}
+
+function updateBooksellerConfig() {
+    const enabled = elements.booksellerEnabled.checked;
+    elements.booksellerConfig.hidden = !enabled;
+    elements.booksellerConfig.disabled = !enabled;
+    if (enabled) loadBooksellerDays();
+}
+
+elements.booksellerEnabled.addEventListener('change', updateBooksellerConfig);
+elements.addBooksellerCondition.addEventListener('click', addBooksellerCondition);
 
 // 猪车
 elements.cartEnabled.addEventListener('change', (e) => {
@@ -518,6 +612,9 @@ function updateOutputLimitMax() {
 
 document.addEventListener('DOMContentLoaded', function () {
 
+    addBooksellerCondition();
+    updateBooksellerConfig();
+
     // 天气条件初始化
     addWeatherCondition();
 
@@ -573,6 +670,7 @@ function connectWebSocket() {
     ws.onopen = () => {
         elements.connectionStatus.textContent = '✓ 已连接';
         elements.connectionStatus.className = 'connection-status connected';
+        if (elements.booksellerEnabled.checked) loadBooksellerDays();
     };
 
     ws.onmessage = (event) => {
@@ -818,6 +916,11 @@ function getConditionsSummaryText() {
         if (document.getElementById('requireLeah').checked) summary += "  - 必须出现：莉亚（100硬木）\n";
     }
 
+    for (const bookseller of getBooksellerConditions()) {
+        const days = [bookseller.firstDay, bookseller.secondDay].filter(day => day !== null);
+        summary += `[书商] 第 ${bookseller.year} 年${SeasonNames[bookseller.season]}季 ${days.join('、')} 日\n`;
+    }
+
     // 猪车
     if (document.getElementById('cartEnabled').checked) {
         summary += "[猪车]：\n";
@@ -876,6 +979,12 @@ elements.form.addEventListener('submit', async (e) => {
         requireJas: elements.requireJas.checked,
         requireLeah: elements.requireLeah.checked
     } : null;
+
+    const booksellerInputs = [...elements.booksellerConfig.querySelectorAll('input, select')];
+    if (!booksellerInputs.every(input => input.reportValidity())) {
+        return;
+    }
+    const booksellerConditions = getBooksellerConditions();
 
     // 猪车
     const cartEnabled = elements.cartEnabled.checked;
@@ -1131,17 +1240,22 @@ elements.form.addEventListener('submit', async (e) => {
                 MineChestConditions: mineChestConditionsData,
                 monsterLevelConditions: monsterLevelConditionsData,
                 desertFestivalCondition: desertFestivalCondition,
+                booksellerConditions,
                 cartConditions: cartConditionsData,
                 outputLimit // 将输出数量添加到请求中
             })
         });
 
         if (!response.ok) {
-            throw new Error('搜索请求失败');
+            const result = await response.json().catch(() => null);
+            throw new Error(result?.message || '搜索请求失败。');
         }
     } catch (error) {
         console.error('搜索错误:', error);
-        alert('搜索失败,请确保后端服务正在运行!');
+        const message = error instanceof TypeError ? '搜索失败，请确认后端服务正在运行。' : error.message;
+        elements.statusMessage.textContent = message;
+        elements.statusMessage.className = 'status-message';
+        alert(message);
         elements.searchBtn.disabled = false;
         elements.searchBtn.textContent = '🔍 开始搜索';
         elements.searchBtn.classList.remove('btn-stop');
@@ -1321,6 +1435,14 @@ function showSeedDetail(seed) {
     } else {
         document.getElementById('desertFestivalSection').style.display = 'none';
     }
+
+    const booksellerVisits = details.booksellerVisits ?? (details.bookseller ? [details.bookseller] : []);
+    document.getElementById('booksellerSection').hidden = booksellerVisits.length === 0;
+    document.getElementById('sidebarBooksellerContent').replaceChildren(...booksellerVisits.map(visit => {
+        const line = document.createElement('p');
+        line.textContent = `第 ${visit.year} 年${seasonNames[visit.season]}季 ${visit.days.join('、')} 日`;
+        return line;
+    }));
 
     // 只有启用了猪车功能才显示
     if (enabled.cart && details.cart && details.cart.matches && details.cart.matches.length > 0) {

@@ -385,6 +385,45 @@
                 </div>
                 <br>
 
+                <!-- 书商部分 -->
+                <div class="checkbox-group">
+                    <input type="checkbox" id="booksellerEnabled">
+                    <label for="booksellerEnabled">启用书商筛选</label>
+                    <span style="font-size: 14px; color: #a6a6a6">书商每个季节只会在指定的几个日期里出现两次</span>
+                </div>
+                <fieldset class="condition-config bookseller-config" id="booksellerConfig" hidden disabled>
+                    <div id="booksellerConditions"></div>
+                    <button type="button" class="btn-add-condition" id="addBooksellerCondition">添加条件</button>
+                    <p id="booksellerStatus" role="status" hidden></p>
+                </fieldset>
+                <template id="booksellerConditionTemplate">
+                    <div class="bookseller-condition-row">
+                        <label class="bookseller-field">
+                            第 <input type="number" class="bookseller-year" min="1" max="2147483647" step="1" value="1" aria-label="年份" required> 年
+                        </label>
+                        <select class="bookseller-season" aria-label="季节">
+                            <option value="0">春季</option>
+                            <option value="1">夏季</option>
+                            <option value="2">秋季</option>
+                            <option value="3">冬季</option>
+                        </select>
+                        <label class="bookseller-field">
+                            到访日
+                            <select class="bookseller-first-day" required>
+                                <option value="">请选择</option>
+                            </select>
+                        </label>
+                        <label class="bookseller-field">
+                            另一日
+                            <select class="bookseller-second-day" disabled>
+                                <option value="">不限</option>
+                            </select>
+                        </label>
+                        <button type="button" class="btn-remove" hidden>删除</button>
+                    </div>
+                </template>
+                <br>
+
                 <!-- 猪车物品列表 -->
                 <datalist id="cartItemNamesList"></datalist>
 
@@ -604,6 +643,11 @@
         <div class="sidebar-section" id="desertFestivalSection" style="display: none;">
             <h4>沙漠节商人</h4>
             <div id="sidebarDesertFestivalContent"></div>
+        </div>
+
+        <div class="sidebar-section" id="booksellerSection" hidden>
+            <h4>书商</h4>
+            <div class="weather-season weather-days" id="sidebarBooksellerContent"></div>
         </div>
 
         <!-- 添加猪车部分 -->
