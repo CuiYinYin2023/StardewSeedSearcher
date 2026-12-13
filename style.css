@@ -964,8 +964,31 @@ body {
 }
 
 .cart-condition-row .item-search-container {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
     flex: 1;
     min-width: 150px;
+}
+
+.cart-condition-row .cart-item-filter-input {
+    width: 110px;
+}
+
+.cart-condition-row .cart-item-select {
+    width: 160px;
+}
+
+.cart-match-mode select {
+    width: auto;
+    padding: 8px;
+    font-size: 14px;
+}
+
+.cart-required-count {
+    color: #555;
+    font-size: 14px;
 }
 
 .cart-condition-row .btn-remove {

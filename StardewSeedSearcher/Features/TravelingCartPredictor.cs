@@ -57,51 +57,96 @@ namespace StardewSeedSearcher.Features
     /// </summary>
     public class TravelingCartPredictor : ISearchFeature
     {
+        private readonly CartCondition[] _conditions;
+        private readonly CartCondition[] _sortedConditions;
+        private readonly (CartCondition[] Conditions, bool Required)[] _itemGroups;
+        private readonly int? _minimumMatchedItems;
+
+        public TravelingCartPredictor(IEnumerable<CartCondition> conditions, int? minimumMatchedItems, IReadOnlySet<string> requiredItems)
+        {
+            _conditions = conditions.ToArray();
+            _sortedConditions = _conditions.OrderBy(EstimateCostPerCondition).ToArray();
+            _minimumMatchedItems = minimumMatchedItems;
+            _itemGroups = minimumMatchedItems.HasValue
+                ? _sortedConditions.GroupBy(condition => condition.ItemName)
+                    .Select(group => (Conditions: group.ToArray(), Required: requiredItems.Contains(group.Key)))
+                    .OrderByDescending(group => group.Required)
+                    .ToArray()
+                : [];
+        }
+
         public bool IsEnabled { get; set; }
-        public List<CartCondition> Conditions { get; set; } = new();
 
         public string Name => "猪车预测";
 
         public bool Check(int seed, bool useLegacyRandom)
         {
-            if (Conditions.Count == 0)
-                return true;
+            if (_minimumMatchedItems.HasValue)
+                return TryGetMatchedItemCount(seed, useLegacyRandom, out _);
 
-            // --- 动态排序优化 ---
-            // 按照分数从小到大排序，优先执行最稀有、范围最小的条件
-            var sortedConditions = Conditions.OrderBy(EstimateCostPerCondition).ToList();
-
-            int guaranteeSeed = HashHelper.GetRandomSeed(12 * seed, 0, 0, 0, 0, useLegacyRandom);
-            int originalGuarantee = new Random(guaranteeSeed).Next(2, 31);
-
-            // 所有条件都必须满足（AND）
-            foreach (var condition in sortedConditions)
+            int originalGuarantee = GetOriginalGuarantee(seed, useLegacyRandom);
+            foreach (var condition in _sortedConditions)
             {
-                // 找到 minOccurrences 个匹配即可提前退出
-                int matches = 0;
-
-                for (int day = condition.AbsoluteStartDay; day <= condition.AbsoluteEndDay; day++)
-                {
-                    if (!IsCartDay(day)) 
-                        continue;
-
-                    // 调用高性能匹配
-                    if (InternalDayMatch(seed, day, originalGuarantee, condition, useLegacyRandom))
-                    {
-                        matches++;
-                        if (matches >= condition.MinOccurrences) 
-                            break;
-                    }
-                }
-                if (matches < condition.MinOccurrences) 
+                if (!MatchesCondition(seed, originalGuarantee, condition, useLegacyRandom))
                     return false;
             }
 
             return true;
         }
 
+        public bool TryGetMatchedItemCount(int seed, bool useLegacyRandom, out int matchedItems)
+        {
+            int minimum = _minimumMatchedItems.GetValueOrDefault();
+            int originalGuarantee = GetOriginalGuarantee(seed, useLegacyRandom);
+            matchedItems = 0;
+            for (int index = 0; index < _itemGroups.Length; index++)
+            {
+                // 剩余物品全部命中也达不到下限时，可以直接判定落选。
+                if (matchedItems + _itemGroups.Length - index < minimum)
+                    return false;
+
+                var group = _itemGroups[index];
+                if (MatchesAnyCondition(seed, originalGuarantee, group.Conditions, useLegacyRandom))
+                    matchedItems++;
+                else if (group.Required)
+                    return false;
+            }
+
+            return matchedItems >= minimum;
+        }
+
+        private static int GetOriginalGuarantee(int seed, bool useLegacyRandom)
+        {
+            int guaranteeSeed = HashHelper.GetRandomSeed(12 * seed, 0, 0, 0, 0, useLegacyRandom);
+            return new Random(guaranteeSeed).Next(2, 31);
+        }
+
+        private bool MatchesAnyCondition(int seed, int originalGuarantee, CartCondition[] conditions, bool useLegacyRandom)
+        {
+            foreach (var condition in conditions)
+            {
+                if (MatchesCondition(seed, originalGuarantee, condition, useLegacyRandom))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private bool MatchesCondition(int seed, int originalGuarantee, CartCondition condition, bool useLegacyRandom)
+        {
+            int matches = 0;
+            for (int day = condition.AbsoluteStartDay; day <= condition.AbsoluteEndDay; day++)
+            {
+                if (IsCartDay(day) && InternalDayMatch(seed, day, originalGuarantee, condition, useLegacyRandom)
+                    && ++matches >= condition.MinOccurrences)
+                    return true;
+            }
+
+            return false;
+        }
+
         // 内部&外部动态排序使用
-        private double EstimateCostPerCondition(CartCondition c)
+        private static double EstimateCostPerCondition(CartCondition c)
         {
             // 每个猪车日期的成本：
             // - 遍历所有objects (约700个): 700次 Next()
@@ -116,25 +161,14 @@ namespace StardewSeedSearcher.Features
             // 概率因子：如果要搜的是技能书，只有5%的种子符合。基础物品需调用730次随机数
             double calls = TravelingCartData.SkillBookSet.Contains(c.ItemName) ? 0.05 * maxCalls : 730;
             
-            // 时间跨度（天数）
-            int totalDays = 0;
-            for (int day = c.AbsoluteStartDay; day <= c.AbsoluteEndDay; day++)
-                if (IsCartDay(day))
-                    totalDays ++;
-            
             // 分数 = 跨度 * 概率
-            return totalDays * calls;
+            return c.totalCartDays * calls;
         }
 
 
         public int EstimateCost(bool useLegacyRandom)
         {
-            if (Conditions.Count == 0) return 0;
-            
-            // 取排序后第一个条件的期望开销
-            var bestCondition = Conditions.OrderBy(EstimateCostPerCondition).First();
-                
-            return (int)EstimateCostPerCondition(bestCondition);
+            return _sortedConditions.Length == 0 ? 0 : (int)EstimateCostPerCondition(_sortedConditions[0]);
         }
 
         /// <summary>
@@ -178,17 +212,20 @@ namespace StardewSeedSearcher.Features
         /// </summary>
         public List<object> GetCartMatches(int seed, bool useLegacyRandom)
         {
-            var cartMatches = new List<object>();
+            var cartMatches = new List<CartDayMatch>();
 
-            foreach (var condition in Conditions)
+            foreach (var condition in _conditions)
             {
                 var matches = FindAllMatches(seed, condition.AbsoluteStartDay, condition.AbsoluteEndDay,
                     condition.ItemName, condition.RequireQty5, useLegacyRandom);
 
-                cartMatches.AddRange(matches.Cast<object>());
+                if (!_minimumMatchedItems.HasValue || matches.Count >= condition.MinOccurrences)
+                    cartMatches.AddRange(matches);
             }
 
-            return cartMatches;
+            return (_minimumMatchedItems.HasValue
+                ? cartMatches.DistinctBy(match => (match.ItemName, match.AbsoluteDay))
+                : cartMatches).Cast<object>().ToList();
         }
 
         /// <summary>
@@ -198,12 +235,7 @@ namespace StardewSeedSearcher.Features
             string itemName, bool requireQty5, bool useLegacyRandom, int stopAt = int.MaxValue)
         {
             var matches = new List<CartDayMatch>();
-            int gameID = seed;
-
-            // 计算红叶卷心菜保底（即使不用，也要初始化）
-            int guaranteeSeed = HashHelper.GetRandomSeed(12 * gameID, 0, 0, 0, 0, useLegacyRandom);
-            Random rngGuarantee = new Random(guaranteeSeed);
-            int originalGuarantee = rngGuarantee.Next(2, 31);
+            int originalGuarantee = GetOriginalGuarantee(seed, useLegacyRandom);
 
             // 遍历日期范围内的所有猪车日期
             for (int day = startDay; day <= endDay; day++)
@@ -346,6 +378,7 @@ namespace StardewSeedSearcher.Features
             bool isBookSearch = TravelingCartData.SkillBookSet.Contains(cond.ItemName);
             if (isBookSearch)
             {
+                if (cond.RequireQty5) return false;
                 int skillHash = HashHelper.GetHashFromString("travelerSkillBook");
                 int skillSeed = HashHelper.GetRandomSeed(skillHash, seed, day, 0, 0, useLegacyRandom);
                 if (new Random(skillSeed).NextDouble() >= 0.05) return false; // 直接退出

@@ -103,7 +103,7 @@
                         <li>筛选特定日期范围内，猪车出售特定物品的种子。</li>
                         <li>只包含10个基础物品和技能书，不包含家具、稀有种子、咖啡豆、红色菲斯帽、家具目录、茶具。</li>
                         <li>可多条件筛选，日期可以重叠。</li>
-                        <li>可输入物品部分名称，在下拉菜单中选择完整名称。</li>
+                        <li>下拉框可浏览所有可筛选物品，也可输入名称缩小范围。选择「至少满足 N 项」后，结果按满足的数量从高到低排列。</li>
                         <br>
 
                         <h4 style="margin-bottom: 15px;">更多功能开发中...</h4>
@@ -385,9 +385,6 @@
                 </div>
                 <br>
 
-                <!-- 猪车物品列表 -->
-                <datalist id="cartItemNamesList"></datalist>
-
                 <!-- 猪车部分 -->
                 <div class="checkbox-group">
                     <input type="checkbox" id="cartEnabled">
@@ -402,6 +399,13 @@
                     <div class="condition-config" id="cartConfig" style="display: none;">
                     <h4 style="margin-bottom: 15px;">猪车筛选条件</h4>
 
+                    <div class="form-group form-group--inline cart-match-mode">
+                        <label for="cartMatchMode">匹配方式</label>
+                        <select id="cartMatchMode">
+                            <option value="">全部满足</option>
+                        </select>
+                        <span class="cart-required-count" id="cartRequiredCount" hidden></span>
+                    </div>
                     <div class="cart-conditions-container" id="cartConditionsContainer"></div>
 
                     <button type="button" class="btn-add-condition" onclick="addCartCondition()">添加条件</button>
@@ -442,13 +446,15 @@
                         <!-- 第二行：物品选择 + 数量5 -->
                         <div class="row-item">
                             <div class="item-search-container">
-                                <input type="text" class="cart-item-filter-input" placeholder="搜索物品..."
-                                    style="width: 80px;">
-                                <select class="cart-item-select" style="width: 120px;">
-                                    <option value="">--请选择--</option>
+                                <input type="text" class="cart-item-filter-input" placeholder="搜索物品" aria-label="搜索猪车物品">
+                                <select class="cart-item-select" aria-label="猪车物品">
+                                    <option value="">请选择物品</option>
                                 </select>
                                 <label>
                                     <input type="checkbox" class="cart-require-qty5"> 数量为5
+                                </label>
+                                <label class="cart-required-item" hidden>
+                                    <input type="checkbox" class="cart-required-check" disabled> 必选
                                 </label>
                                 <span style="font-size: 14px; color: #a6a6a6">*猪车基础物品出售个数必为1或5，技能书则为无限</span>
                             </div>
@@ -479,7 +485,7 @@
 
                 <hr class="form-separator">
                 <div class="form-group form-group--inline">
-                    <label for="outputLimit">最大种子数量 (达到数量后将提前停止搜索，不建议太高)</label>
+                    <label for="outputLimit" id="outputLimitLabel">最大种子数量（达到后提前停止）</label>
                     <input type="number" id="outputLimit" value="10" min="1" step="1" required>
                 </div>
 
