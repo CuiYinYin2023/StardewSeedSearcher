@@ -17,6 +17,8 @@ let monsterLevelConditions = [];
 let nextMonsterLevelIndex = 1;
 
 let ALL_CART_ITEM_NAMES = [];
+const MAX_CART_REQUIRED_ITEMS = 4;
+const cartRequiredItems = new Set();
 
 const elements = {
     form: document.getElementById('searchForm'),
@@ -60,6 +62,9 @@ const elements = {
     cartEnabled: document.getElementById('cartEnabled'),
     cartConfig: document.getElementById('cartConfig'),
     cartConditionsContainer: document.getElementById('cartConditionsContainer'),
+    cartMatchMode: document.getElementById('cartMatchMode'),
+    cartRequiredCount: document.getElementById('cartRequiredCount'),
+    outputLimitLabel: document.getElementById('outputLimitLabel'),
     cartConditionError: document.getElementById('cartConditionError')
 };
 
@@ -167,8 +172,14 @@ elements.desertFestivalEnabled.addEventListener('change', (e) => {
 // 猪车
 elements.cartEnabled.addEventListener('change', (e) => {
     elements.cartConfig.style.display = e.target.checked ? 'block' : 'none';
-    elements.cartConfig.querySelectorAll('input, select').forEach(el => el.disabled = !e.target.checked);
+    elements.cartConfig.querySelectorAll('input, select').forEach(input => {
+        const multiCheck = input.closest('.cart-condition-row')?.querySelector('.cart-multi-check');
+        input.disabled = !e.target.checked || (input.matches('.cart-min-occurrences') && !multiCheck.checked);
+    });
+    updateCartMatchControls();
 });
+
+elements.cartMatchMode.addEventListener('change', updateCartMatchControls);
 
 // 添加天气条件
 function addWeatherCondition() {
@@ -397,11 +408,70 @@ function validateMonsterLevelCondition(condition) {
 async function loadCartItems() {
     try {
         const response = await fetch('http://localhost:5000/api/cart-items');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         ALL_CART_ITEM_NAMES = await response.json();
-        initializeCartItemList(); // 更新datalist
+        elements.cartConditionsContainer.querySelectorAll('.cart-condition-row').forEach(row => renderCartItemOptions(row));
+        refreshCartMatchMode();
     } catch (error) {
         console.error('加载物品列表失败:', error);
     }
+}
+
+function renderCartItemOptions(row, selectOnlyMatch = false) {
+    const keyword = row.querySelector('.cart-item-filter-input').value.trim().toLowerCase();
+    const itemSelect = row.querySelector('.cart-item-select');
+    const selectedName = itemSelect.value;
+    const matches = ALL_CART_ITEM_NAMES.filter(name => name.toLowerCase().includes(keyword));
+    const placeholder = keyword && matches.length === 0 ? '无匹配物品' : '请选择物品';
+
+    itemSelect.replaceChildren(new Option(placeholder, ''));
+    for (const name of matches) itemSelect.add(new Option(name, name));
+
+    if (matches.includes(selectedName)) itemSelect.value = selectedName;
+    else if (selectOnlyMatch && keyword && matches.length === 1) itemSelect.value = matches[0];
+}
+
+function refreshCartMatchMode() {
+    const mode = elements.cartMatchMode;
+    const selectedMinimum = mode.value;
+    const selectedNames = new Set(
+        [...elements.cartConditionsContainer.querySelectorAll('.cart-item-select')]
+            .map(select => select.value)
+            .filter(Boolean)
+    );
+    for (const name of cartRequiredItems) {
+        if (!selectedNames.has(name)) cartRequiredItems.delete(name);
+    }
+
+    mode.replaceChildren(new Option('全部满足', ''));
+    for (let count = 1; count < selectedNames.size; count++) {
+        mode.add(new Option(`至少满足 ${count} 项`, String(count)));
+    }
+    mode.value = Number(selectedMinimum) < selectedNames.size ? selectedMinimum : '';
+    updateCartMatchControls();
+}
+
+function updateCartMatchControls() {
+    const minimum = Number(elements.cartMatchMode.value);
+    const useRequiredItems = elements.cartEnabled.checked && minimum > 0;
+    const limit = Math.min(minimum, MAX_CART_REQUIRED_ITEMS);
+    const atLimit = cartRequiredItems.size >= limit;
+    for (const row of elements.cartConditionsContainer.querySelectorAll('.cart-condition-row')) {
+        const name = row.querySelector('.cart-item-select').value;
+        const required = row.querySelector('.cart-required-check');
+        required.closest('label').hidden = !useRequiredItems;
+        required.checked = cartRequiredItems.has(name);
+        required.disabled = !useRequiredItems || !name || (atLimit && !required.checked);
+    }
+    for (const option of elements.cartMatchMode.options) {
+        option.disabled = option.value !== '' && Number(option.value) < cartRequiredItems.size;
+    }
+
+    elements.cartRequiredCount.hidden = !useRequiredItems;
+    elements.cartRequiredCount.textContent = `必选 ${cartRequiredItems.size}/${limit}`;
+    elements.outputLimitLabel.textContent = useRequiredItems
+        ? '最大种子数量（搜索完成后按排名保留）'
+        : '最大种子数量（达到后提前停止）';
 }
 
 // 添加新的猪车条件行
@@ -415,31 +485,21 @@ function addCartCondition() {
     const filterInput = row.querySelector('.cart-item-filter-input');
     const itemSelect = row.querySelector('.cart-item-select');
 
-    filterInput.addEventListener('input', (e) => {
-        const keyword = e.target.value.trim().toLowerCase();
-        // 过滤全局物品列表
-        const filtered = ALL_CART_ITEM_NAMES.filter(name =>
-            name.toLowerCase().includes(keyword)
-        );
+    renderCartItemOptions(row);
+    filterInput.addEventListener('input', () => {
+        renderCartItemOptions(row, true);
+        refreshCartMatchMode();
+    });
+    itemSelect.addEventListener('change', refreshCartMatchMode);
 
-        // 更新下拉框内容
-        itemSelect.innerHTML = '<option value="">--请选择--</option>';
-        filtered.forEach(name => {
-            const opt = document.createElement('option');
-            opt.value = name;
-            opt.textContent = name;
-            itemSelect.appendChild(opt);
-        });
-
-        // 如果过滤结果只有一个，自动选中它
-        if (filtered.length === 1) {
-            itemSelect.value = filtered[0];
-        }
+    row.querySelector('.cart-required-check').addEventListener('change', event => {
+        if (event.target.checked) cartRequiredItems.add(itemSelect.value);
+        else cartRequiredItems.delete(itemSelect.value);
+        updateCartMatchControls();
     });
 
     // “多次出现”联动逻辑
     const multiCheck = row.querySelector('.cart-multi-check');
-    const multiWrap = row.querySelector('.cart-multi-count-wrap');
     const multiInput = row.querySelector('.cart-min-occurrences');
 
     // 初始状态（未勾选时禁用）
@@ -452,9 +512,11 @@ function addCartCondition() {
     // 移除按钮
     row.querySelector('.btn-remove').onclick = () => {
         row.remove();
+        refreshCartMatchMode();
     };
 
     container.appendChild(clone);
+    updateCartMatchControls();
 }
 
 // 验证猪车条件
@@ -474,22 +536,6 @@ function validateCartCondition(condition) {
     }
 
     return { valid: true };
-}
-
-// 初始化猪车列表
-function initializeCartItemList() {
-    const datalist = document.getElementById('cartItemNamesList');
-    if (!datalist) return;
-
-    // 清空旧选项，防止重复堆积
-    datalist.innerHTML = '';
-
-    // 填充新选项
-    ALL_CART_ITEM_NAMES.forEach(item => {
-        const option = document.createElement('option');
-        option.value = item;
-        datalist.appendChild(option);
-    });
 }
 
 // 最大输出种子数量
@@ -531,8 +577,6 @@ document.addEventListener('DOMContentLoaded', function () {
     addMonsterLevelCondition(0);
 
     // 猪车条件初始化
-    loadCartItems();
-    initializeCartItemList(); // 初始化物品 datalist
     addCartCondition(); // 添加第一个条件行
 });
 
@@ -573,6 +617,7 @@ function connectWebSocket() {
     ws.onopen = () => {
         elements.connectionStatus.textContent = '✓ 已连接';
         elements.connectionStatus.className = 'connection-status connected';
+        if (ALL_CART_ITEM_NAMES.length === 0) loadCartItems();
     };
 
     ws.onmessage = (event) => {
@@ -611,6 +656,9 @@ function handleWebSocketMessage(data) {
 
         case 'progress':
             elements.checkedCount.textContent = data.checkedCount.toLocaleString();
+            if (Number.isInteger(data.totalMatched)) {
+                elements.foundCount.textContent = data.totalMatched.toLocaleString();
+            }
             elements.speed.textContent = data.speed.toLocaleString();
             //把这两个时间改为了新的格式化时间
             elements.elapsed.textContent = formatTime(data.elapsed);
@@ -626,13 +674,15 @@ function handleWebSocketMessage(data) {
             elements.progressBar.textContent = progressInt + '%';
             //把统计更新掉
             if (data.featureStats && data.featureStats.length > 0) {
-                updateAnalysisUI(data.featureStats, data.checkedCount, foundSeeds.length);
+                updateAnalysisUI(data.featureStats, data.checkedCount, data.totalMatched ?? foundSeeds.length);
             }
             break;
 
         case 'found':
             foundSeeds.push(data.seed);
-            elements.foundCount.textContent = foundSeeds.length;
+            if (!Number.isInteger(data.cartMatchedItems)) {
+                elements.foundCount.textContent = foundSeeds.length;
+            }
 
             // 缓存种子信息用于展示简介
             if (data.details) {
@@ -646,7 +696,7 @@ function handleWebSocketMessage(data) {
                 const seedItem = document.createElement('div');
                 seedItem.className = 'seed-item';
                 seedItem.innerHTML = `
-                    <span>种子: ${data.seed}</span>
+                    <span>种子: ${data.seed}${Number.isInteger(data.cartMatchedItems) ? ` · 满足 ${data.cartMatchedItems} 项` : ''}</span>
                     <div class="seed-item-actions">
                         <button class="btn-detail" onclick="showSeedDetail(${data.seed})">简介</button>
                         <button class="btn-copy" onclick="copySeed(${data.seed})">复制</button>
@@ -658,10 +708,11 @@ function handleWebSocketMessage(data) {
             updateResultsSummary();
             break;
 
-        case 'complete':
-            elements.statusMessage.textContent = data.cancelled
-                ? `搜索已停止，共找到 ${data.totalFound} 个符合条件的种子`
-                : `搜索完成！找到 ${data.totalFound} 个符合条件的种子`;
+        case 'complete': {
+            const matchedCount = data.totalMatched ?? data.totalFound;
+            const outcome = data.cancelled ? '搜索已停止' : '搜索完成';
+            const kept = matchedCount > data.totalFound ? `，保留排名前 ${data.totalFound} 个` : '';
+            elements.statusMessage.textContent = `${outcome}，共找到 ${matchedCount} 个符合条件的种子${kept}`;
             elements.statusMessage.className = 'status-message status-complete';
             elements.searchBtn.disabled = false;
             elements.searchBtn.textContent = '🔍 开始搜索';
@@ -689,20 +740,23 @@ function handleWebSocketMessage(data) {
 
             //判断有没有提前停止
             const maxOutputLimit = parseInt(document.getElementById('outputLimit').value) || 0;
-            const hitLimit = (!data.cancelled && foundSeeds.length >= maxOutputLimit);
+            const hitLimit = data.stoppedEarly ?? (!data.cancelled && foundSeeds.length >= maxOutputLimit);
             const stopEl = document.getElementById('analysisStoppedEarly');
             stopEl.textContent = hitLimit ? '是' : '否';
             stopEl.style.color = hitLimit ? '#d32f2f' : '#333';
 
-            updateResultsSummary();
+            updateResultsSummary(matchedCount);
             break;
+        }
     }
 }
 
-function updateResultsSummary() {
+function updateResultsSummary(matchedCount = foundSeeds.length) {
     const total = foundSeeds.length;
     const shown = Math.min(total, 20);
-    elements.resultsSummary.textContent = `共找到 ${total} 个 (显示前 ${shown} 个)`;
+    elements.resultsSummary.textContent = matchedCount > total
+        ? `保留前 ${total} 个（显示 ${shown} 个）`
+        : `共找到 ${total} 个 (显示前 ${shown} 个)`;
 }
 
 /**
@@ -820,7 +874,11 @@ function getConditionsSummaryText() {
 
     // 猪车
     if (document.getElementById('cartEnabled').checked) {
-        summary += "[猪车]：\n";
+        const minimum = elements.cartMatchMode.value;
+        summary += minimum ? `[猪车] 至少满足 ${minimum} 项\n` : "[猪车]：\n";
+        if (minimum && cartRequiredItems.size > 0) {
+            summary += `  - 必选物品：${[...cartRequiredItems].join('、')}\n`;
+        }
         document.querySelectorAll('.cart-condition-row').forEach(row => {
             const sy = row.querySelector('.cart-start-year').value;
             const ss = row.querySelector('.cart-start-season').value;
@@ -879,6 +937,8 @@ elements.form.addEventListener('submit', async (e) => {
 
     // 猪车
     const cartEnabled = elements.cartEnabled.checked;
+    const cartMinMatchedItems = cartEnabled && elements.cartMatchMode.value ? Number(elements.cartMatchMode.value) : null;
+    const cartRequiredItemNames = cartMinMatchedItems === null ? [] : [...cartRequiredItems];
     let cartConditionsData = [];
 
     // 计算起始种子
@@ -1132,6 +1192,8 @@ elements.form.addEventListener('submit', async (e) => {
                 monsterLevelConditions: monsterLevelConditionsData,
                 desertFestivalCondition: desertFestivalCondition,
                 cartConditions: cartConditionsData,
+                cartMinMatchedItems,
+                cartRequiredItems: cartRequiredItemNames,
                 outputLimit // 将输出数量添加到请求中
             })
         });

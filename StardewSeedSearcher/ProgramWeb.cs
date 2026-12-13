@@ -168,14 +168,51 @@ namespace StardewSeedSearcher
             // 搜索 API
             app.MapPost("/api/search", async (SearchRequest request) =>
             {
+                var requiredCartItems = request.CartRequiredItems?.ToHashSet(StringComparer.Ordinal) ?? [];
+                int? cartMinimum = request.CartMinMatchedItems;
+                if (cartMinimum is int minimum)
+                {
+                    var conditions = request.CartConditions;
+                    if (minimum < 1 || conditions is null ||
+                        conditions.Any(condition => string.IsNullOrWhiteSpace(condition?.ItemName)))
+                    {
+                        return Results.BadRequest(new { message = "猪车最低命中数须在 1 和所选不同物品数之间。" });
+                    }
+
+                    var selectedItems = conditions.Select(condition => condition.ItemName).ToHashSet(StringComparer.Ordinal);
+                    if (minimum > selectedItems.Count)
+                        return Results.BadRequest(new { message = "猪车最低命中数须在 1 和所选不同物品数之间。" });
+
+                    if (requiredCartItems.Count > Math.Min(minimum, 4) || !requiredCartItems.IsSubsetOf(selectedItems))
+                        return Results.BadRequest(new { message = "必选物品须来自已选物品，最多 4 种且不得超过最低满足项数。" });
+                }
+                else if (requiredCartItems.Count > 0)
+                {
+                    return Results.BadRequest(new { message = "请先选择猪车的最低满足项数。" });
+                }
+
                 var weatherDetailsCache = new ConcurrentDictionary<int, WeatherDetailResult>();
                 var results = new List<int>();
+                // 队首是保留结果中排名最靠后的种子。
+                var rankedResults = cartMinimum.HasValue
+                    ? new PriorityQueue<int, (int MatchedItems, long ReverseSeed)>()
+                    : null;
+                int rankedMatchCount = 0;
                 var stopwatch = Stopwatch.StartNew();
                 int totalSeeds = (int)request.EndSeed - request.StartSeed + 1;
                 int checkedCount = 0;
 
                 // 配置所有搜种功能
-                var features = InitializeFeatures(request);
+                var features = InitializeFeatures(request, requiredCartItems);
+
+                object CreateFoundMessage(int seed, int? cartMatchedItems = null) => new
+                {
+                    type = "found",
+                    seed,
+                    details = CollectAllDetails(seed, request.UseLegacyRandom, features),
+                    enabledFeatures = GetEnabledFeatures(request),
+                    cartMatchedItems
+                };
 
                 var featurePassCounts = new ConcurrentDictionary<string, int>();
                 foreach (var f in features) featurePassCounts[f.Name] = 0;
@@ -259,9 +296,20 @@ namespace StardewSeedSearcher
 
                                 // 检查是否符合所有启用的功能条件
                                 bool allMatch = true;
+                                int cartMatchedItems = 0;
                                 foreach (var feature in sortedFeatures)  // 使用排序后的列表
                                 {
-                                    if (!feature.Check(seed, request.UseLegacyRandom))
+                                    bool featureMatched;
+                                    if (rankedResults is not null && feature is TravelingCartPredictor cart)
+                                    {
+                                        featureMatched = cart.TryGetMatchedItemCount(seed, request.UseLegacyRandom, out cartMatchedItems);
+                                    }
+                                    else
+                                    {
+                                        featureMatched = feature.Check(seed, request.UseLegacyRandom);
+                                    }
+
+                                    if (!featureMatched)
                                     {
                                         allMatch = false;
                                         break;
@@ -271,21 +319,29 @@ namespace StardewSeedSearcher
 
                                 int localChecked = Interlocked.Increment(ref checkedCount);
 
-                                if (allMatch)
+                                if (allMatch && rankedResults is not null)
+                                {
+                                    Interlocked.Increment(ref rankedMatchCount);
+                                    if (request.OutputLimit > 0)
+                                    {
+                                        lock (rankedResults)
+                                        {
+                                            var priority = (cartMatchedItems, -(long)seed);
+                                            if (rankedResults.Count < request.OutputLimit)
+                                                rankedResults.Enqueue(seed, priority);
+                                            else
+                                                rankedResults.EnqueueDequeue(seed, priority);
+                                        }
+                                    }
+                                }
+                                else if (allMatch)
                                 {
                                     lock (results) // 保证 List 线程安全
                                     {
                                         if (results.Count < request.OutputLimit)
                                         {
                                             results.Add(seed);
-                                            var details = CollectAllDetails(seed, request.UseLegacyRandom, features);
-                                            channel.Writer.TryWrite(new SearchMessage("found", new
-                                            {
-                                                type = "found",
-                                                seed,
-                                                details,
-                                                enabledFeatures = GetEnabledFeatures(request)
-                                            }));
+                                            channel.Writer.TryWrite(new SearchMessage("found", CreateFoundMessage(seed)));
                                         }
                                         else { state.Stop(); break; }
                                     }
@@ -310,6 +366,7 @@ namespace StardewSeedSearcher
                                         progress = Math.Round(progress, 2),
                                         speed = Math.Round(speed, 0),
                                         elapsed = Math.Round(stopwatch.Elapsed.TotalSeconds, 1),
+                                        totalMatched = rankedResults is null ? (int?)null : Volatile.Read(ref rankedMatchCount),
                                         featureStats = stats
                                     }));
                                 }
@@ -334,6 +391,16 @@ namespace StardewSeedSearcher
 
                 stopwatch.Stop();
                 await consumerTask; // 等待所有广播发送完毕
+
+                if (rankedResults is not null)
+                {
+                    foreach (var result in rankedResults.UnorderedItems
+                        .OrderByDescending(result => result.Priority.MatchedItems)
+                        .ThenBy(result => result.Element))
+                    {
+                        await BroadcastMessage(CreateFoundMessage(result.Element, result.Priority.MatchedItems));
+                    }
+                }
                 
                 // 搜索完成过快会导致统计不精确
                 var finalStats = sortedFeatures.Select(f => new 
@@ -351,6 +418,8 @@ namespace StardewSeedSearcher
                 {
                     type = "progress",
                     checkedCount,
+                    total = totalSeeds,
+                    totalMatched = rankedResults is null ? (int?)null : rankedMatchCount,
                     progress = Math.Floor(finalProgress), // 这里也取整
                     speed = Math.Round(checkedCount / stopwatch.Elapsed.TotalSeconds, 0),
                     elapsed = Math.Round(stopwatch.Elapsed.TotalSeconds, 1),
@@ -361,9 +430,11 @@ namespace StardewSeedSearcher
                 await BroadcastMessage(new
                 {
                     type = "complete",
-                    totalFound = results.Count,
+                    totalFound = rankedResults?.Count ?? results.Count,
+                    totalMatched = rankedResults is null ? (int?)null : rankedMatchCount,
                     elapsed = Math.Round(stopwatch.Elapsed.TotalSeconds, 1),
-                    cancelled = userStopCts.IsCancellationRequested
+                    cancelled = userStopCts.IsCancellationRequested,
+                    stoppedEarly = checkedCount < totalSeeds
                 });
 
                 return Results.Ok(new { message = "Search started." });
@@ -462,7 +533,7 @@ namespace StardewSeedSearcher
         /// </summary>
         /// <param name="request"></param>
         /// <returns></returns>
-        private static List<ISearchFeature> InitializeFeatures(SearchRequest request)
+        private static List<ISearchFeature> InitializeFeatures(SearchRequest request, IReadOnlySet<string> requiredCartItems)
         {
             var features = new List<ISearchFeature>();
             // 配置天气功能
@@ -567,26 +638,20 @@ namespace StardewSeedSearcher
             // 配置猪车预测
             if (request.CartConditions != null && request.CartConditions.Count > 0)
             {
-                var cartPredictor = new TravelingCartPredictor { IsEnabled = true };
-
-                foreach (var conditionDto in request.CartConditions)
+                var conditions = request.CartConditions.Select(conditionDto => new CartCondition
                 {
-                    var condition = new CartCondition
-                    {
-                        StartYear = conditionDto.StartYear,
-                        StartSeason = conditionDto.StartSeason,
-                        StartDay = conditionDto.StartDay,
-                        EndYear = conditionDto.EndYear,
-                        EndSeason = conditionDto.EndSeason,
-                        EndDay = conditionDto.EndDay,
-                        ItemName = conditionDto.ItemName,
-                        RequireQty5 = conditionDto.RequireQty5,
-                        MinOccurrences = conditionDto.MinOccurrences < 1 ? 1 : conditionDto.MinOccurrences
-                    };
-                    cartPredictor.Conditions.Add(condition);
-                }
+                    StartYear = conditionDto.StartYear,
+                    StartSeason = conditionDto.StartSeason,
+                    StartDay = conditionDto.StartDay,
+                    EndYear = conditionDto.EndYear,
+                    EndSeason = conditionDto.EndSeason,
+                    EndDay = conditionDto.EndDay,
+                    ItemName = conditionDto.ItemName,
+                    RequireQty5 = conditionDto.RequireQty5,
+                    MinOccurrences = Math.Max(1, conditionDto.MinOccurrences)
+                });
 
-                features.Add(cartPredictor);
+                features.Add(new TravelingCartPredictor(conditions, request.CartMinMatchedItems, requiredCartItems) { IsEnabled = true });
             }
 
             return features;
@@ -641,6 +706,12 @@ namespace StardewSeedSearcher
         
         [JsonPropertyName("cartConditions")]
         public List<CartConditionDto> CartConditions { get; set; } = new();
+
+        [JsonPropertyName("cartMinMatchedItems")]
+        public int? CartMinMatchedItems { get; set; }
+
+        [JsonPropertyName("cartRequiredItems")]
+        public List<string>? CartRequiredItems { get; set; }
 
         [JsonPropertyName("outputLimit")]
         public int OutputLimit { get; set; }
