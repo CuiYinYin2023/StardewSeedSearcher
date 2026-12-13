@@ -164,6 +164,45 @@ body {
     margin-top: 20px;
 }
 
+.bookseller-config {
+    min-inline-size: 0;
+    border: 0;
+}
+
+#booksellerConditions {
+    display: grid;
+    gap: 8px;
+}
+
+.bookseller-config .btn-add-condition {
+    margin-top: 12px;
+}
+
+.bookseller-condition-row {
+    flex-wrap: wrap;
+    font-size: 14px;
+}
+
+.bookseller-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.bookseller-year {
+    width: 6.5rem;
+}
+
+.bookseller-first-day,
+.bookseller-second-day {
+    min-width: 5.5rem;
+}
+
+.bookseller-condition-row .btn-remove {
+    margin-inline-start: auto;
+}
+
 .btn-add-condition {
     padding: 10px 20px;
     background: #75d378;
@@ -183,19 +222,25 @@ body {
     margin-bottom: 15px;
 }
 
-.weather-condition-row {
+.weather-condition-row,
+.bookseller-condition-row {
     display: flex;
     gap: 10px;
     align-items: center;
-    margin-bottom: 10px;
     padding: 12px;
     background-color: #f9f9f9;
     border-radius: 6px;
     border: 1px solid #e0e0e0;
 }
 
+.weather-condition-row {
+    margin-bottom: 10px;
+}
+
 .weather-condition-row select,
-.weather-condition-row input {
+.weather-condition-row input,
+.bookseller-condition-row select,
+.bookseller-condition-row input {
     padding: 8px;
     border: 1px solid #ddd;
     border-radius: 4px;

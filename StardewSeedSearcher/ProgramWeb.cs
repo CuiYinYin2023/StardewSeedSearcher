@@ -31,6 +31,7 @@ namespace StardewSeedSearcher
             List<object> mineChestDetails = null;
             List<object> monsterLevelDetails = null;
             object desertFestivalDetails = null; 
+            object[]? booksellerVisits = null;
             List<object> cartMatches = null;
             
             foreach (var feature in features)
@@ -56,6 +57,10 @@ namespace StardewSeedSearcher
                 {
                     desertFestivalDetails = desertFestival.GetDetails(seed, useLegacy);
                 }
+                else if (feature is BooksellerPredictor bookseller)
+                {
+                    booksellerVisits = bookseller.GetDetails(seed, useLegacy);
+                }
                 else if (feature is TravelingCartPredictor cartPredictor)
                 {
                     cartMatches = cartPredictor.GetCartMatches(seed, useLegacy);
@@ -76,6 +81,8 @@ namespace StardewSeedSearcher
                 mineChest = mineChestDetails,
                 monsterLevel = monsterLevelDetails,
                 desertFestival = desertFestivalDetails,
+                bookseller = booksellerVisits?.FirstOrDefault(),
+                booksellerVisits,
                 cart = cartMatches != null ? new { matches = cartMatches } : null
                 // 未来：
                 // dwarf = dwarfDetail,
@@ -165,9 +172,20 @@ namespace StardewSeedSearcher
                 return Results.Ok(seasons);
             });
 
+            app.MapGet("/api/bookseller-days", () => Results.Ok(BooksellerPredictor.GetSeasonPairs()));
+
             // 搜索 API
             app.MapPost("/api/search", async (SearchRequest request) =>
             {
+                IEnumerable<BooksellerCondition?> booksellerConditions = request.BooksellerConditions ?? [];
+                if (request.BooksellerCondition is { } singleBooksellerCondition)
+                    booksellerConditions = booksellerConditions.Prepend(singleBooksellerCondition);
+
+                if (!BooksellerPredictor.TryCreate(booksellerConditions, out var bookseller))
+                {
+                    return Results.BadRequest(new { message = "同一年同一季的书商日期须能同时出现。" });
+                }
+
                 var weatherDetailsCache = new ConcurrentDictionary<int, WeatherDetailResult>();
                 var results = new List<int>();
                 var stopwatch = Stopwatch.StartNew();
@@ -176,6 +194,8 @@ namespace StardewSeedSearcher
 
                 // 配置所有搜种功能
                 var features = InitializeFeatures(request);
+                if (bookseller is not null)
+                    features.Add(bookseller);
 
                 var featurePassCounts = new ConcurrentDictionary<string, int>();
                 foreach (var f in features) featurePassCounts[f.Name] = 0;
@@ -605,6 +625,7 @@ namespace StardewSeedSearcher
             mineChest = request.MineChestConditions?.Count > 0,
             monsterLevel = request.MonsterLevelConditions?.Count > 0,
             desertFestival = request.DesertFestivalCondition != null && (request.DesertFestivalCondition.RequireJas || request.DesertFestivalCondition.RequireLeah),
+            bookseller = request.BooksellerCondition != null || request.BooksellerConditions?.Count > 0,
             cart = request.CartConditions?.Count > 0
         };
 
@@ -638,6 +659,12 @@ namespace StardewSeedSearcher
 
         [JsonPropertyName("desertFestivalCondition")]
         public DesertFestivalConditionDto DesertFestivalCondition { get; set; }
+
+        [JsonPropertyName("booksellerCondition")]
+        public BooksellerCondition? BooksellerCondition { get; set; }
+
+        [JsonPropertyName("booksellerConditions")]
+        public List<BooksellerCondition?>? BooksellerConditions { get; set; }
         
         [JsonPropertyName("cartConditions")]
         public List<CartConditionDto> CartConditions { get; set; } = new();
