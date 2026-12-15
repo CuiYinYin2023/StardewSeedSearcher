@@ -23,8 +23,8 @@ let ALL_CART_ITEM_NAMES = [];
 const elements = {
     form: document.getElementById('searchForm'),
     rangeSeedFields: document.getElementById('rangeSeedFields'),
+    importSeedsEnabled: document.getElementById('importSeedsEnabled'),
     importSeedButton: document.getElementById('importSeedButton'),
-    importSeedLabel: document.getElementById('importSeedLabel'),
     seedFile: document.getElementById('seedFile'),
     seedFileSelection: document.getElementById('seedFileSelection'),
     seedFileName: document.getElementById('seedFileName'),
@@ -504,7 +504,7 @@ function initializeCartItemList() {
 
 // 最大输出种子数量
 function updateOutputLimitMax() {
-    if (importedSeedFile) return;
+    if (elements.importSeedsEnabled.checked) return;
 
     const rangeSelect = document.getElementById('searchRange');
     const outputLimitInput = document.getElementById('outputLimit');
@@ -529,18 +529,25 @@ function updateOutputLimitMax() {
 }
 
 function updateSeedSourceControls() {
-    const useFile = importedSeedFile !== null;
-    elements.rangeSeedFields.hidden = useFile;
+    const useFile = elements.importSeedsEnabled.checked;
+    const hasFile = importedSeedFile !== null;
     elements.rangeSeedFields.disabled = useFile;
-    elements.importSeedButton.hidden = useFile;
+    elements.importSeedsEnabled.disabled = isSearching;
+    elements.importSeedButton.hidden = !useFile || hasFile;
     elements.importSeedButton.disabled = isSearching || isImportingSeeds;
-    elements.importSeedLabel.textContent = isImportingSeeds ? '导入中…' : '导入种子';
-    elements.seedFileSelection.hidden = !useFile;
+    elements.importSeedButton.textContent = isImportingSeeds ? '导入中…' : '导入';
+    elements.seedFileSelection.hidden = !hasFile;
     elements.seedFileName.textContent = importedSeedFile?.name ?? '';
     elements.seedFileName.title = elements.seedFileName.textContent;
+    elements.seedFileError.hidden = !useFile;
     elements.removeSeedFile.disabled = isSearching;
-    elements.searchBtn.disabled = isImportingSeeds;
+    elements.searchBtn.disabled = isImportingSeeds || (useFile && !hasFile);
 }
+
+elements.importSeedsEnabled.addEventListener('change', () => {
+    updateSeedSourceControls();
+    updateOutputLimitMax();
+});
 
 elements.importSeedButton.addEventListener('click', () => {
     elements.seedFile.click();
@@ -549,14 +556,14 @@ elements.importSeedButton.addEventListener('click', () => {
 elements.removeSeedFile.addEventListener('click', () => {
     importedSeedFile = null;
     updateSeedSourceControls();
-    updateOutputLimitMax();
-    elements.importSeedButton.focus();
+    const focusTarget = elements.importSeedsEnabled.checked ? elements.importSeedButton : elements.importSeedsEnabled;
+    focusTarget.focus();
 });
 
 elements.seedFile.addEventListener('change', async () => {
     const file = elements.seedFile.files[0];
     elements.seedFile.value = '';
-    if (!file || isImportingSeeds || isSearching || importedSeedFile) return;
+    if (!file || !elements.importSeedsEnabled.checked || isImportingSeeds || isSearching || importedSeedFile) return;
 
     elements.seedFileError.textContent = '';
     isImportingSeeds = true;
@@ -581,7 +588,8 @@ elements.seedFile.addEventListener('change', async () => {
     } finally {
         isImportingSeeds = false;
         updateSeedSourceControls();
-        if (document.activeElement === document.body || document.activeElement === elements.importSeedButton) {
+        const shouldRestoreFocus = document.activeElement === document.body || document.activeElement === elements.importSeedButton;
+        if (elements.importSeedsEnabled.checked && shouldRestoreFocus) {
             const focusTarget = importedSeedFile ? elements.removeSeedFile : elements.importSeedButton;
             focusTarget.focus();
         }
@@ -923,7 +931,8 @@ elements.form.addEventListener('submit', async (e) => {
         return;
     }
 
-    if (isImportingSeeds) return;
+    const useImportedSeeds = elements.importSeedsEnabled.checked;
+    if (isImportingSeeds || (useImportedSeeds && !importedSeedFile)) return;
 
     const useLegacy = document.getElementById('useLegacy').checked;
     const outputLimit = parseInt(document.getElementById('outputLimit').value);
@@ -1131,7 +1140,7 @@ elements.form.addEventListener('submit', async (e) => {
 
     let searchSource;
     let searchDetails;
-    if (importedSeedFile) {
+    if (useImportedSeeds) {
         const { name, seeds } = importedSeedFile;
         searchSource = { seeds };
         searchDetails = {

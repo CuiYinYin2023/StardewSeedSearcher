@@ -116,6 +116,19 @@ body {
     min-inline-size: 0;
 }
 
+.seed-source-fields:disabled {
+    opacity: 0.65;
+}
+
+.seed-source-fields:disabled input[type="number"],
+.seed-source-fields:disabled select {
+    background: #f1f1f1;
+}
+
+.seed-source-fields:disabled .button-group {
+    visibility: hidden;
+}
+
 .form-group label {
     display: block;
     font-weight: 600;
@@ -418,9 +431,7 @@ body {
     gap: 6px;
 }
 
-.connection-status,
-.seed-import-button,
-.seed-import-selection {
+.connection-status {
     padding: 10px 20px;
     border-radius: 20px;
     font-size: 0.9em;
@@ -428,19 +439,16 @@ body {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
 }
 
-.seed-import-button,
-.seed-import-selection {
-    background: #f0f7ef;
-    color: #2e6338;
+.seed-import-controls {
+    flex-wrap: wrap;
+    min-height: 38px;
 }
 
 .seed-import-button {
-    border: 0;
     font-family: inherit;
-    cursor: pointer;
+    padding: 6px 12px;
 }
 
-.seed-import-button:hover:not(:disabled),
 .seed-import-remove:hover:not(:disabled) {
     background: #dceede;
 }
@@ -461,8 +469,14 @@ body {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
     max-width: 100%;
     padding: 6px 7px 6px 12px;
+    border-radius: 20px;
+    background: #f0f7ef;
+    color: #2e6338;
+    font-size: 0.9em;
+    font-weight: 600;
 }
 
 .seed-import-selection[hidden] {
@@ -490,6 +504,7 @@ body {
 }
 
 .seed-import-error {
+    flex-basis: 100%;
     padding: 8px 10px;
     border-radius: 10px;
     background: #fff1eb;
@@ -499,7 +514,7 @@ body {
 }
 
 .seed-import-error:empty {
-    padding: 0;
+    display: none;
 }
 
 @media (max-width: 1280px) {
@@ -507,11 +522,6 @@ body {
         position: static;
         width: auto;
         margin-bottom: 12px;
-    }
-
-    .seed-import-selection,
-    .seed-import-error {
-        max-width: 240px;
     }
 }
 

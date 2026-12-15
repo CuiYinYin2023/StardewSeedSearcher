@@ -13,15 +13,6 @@
 <body>
     <div class="connection-tools">
         <div class="connection-status" id="connectionStatus">连接中...</div>
-        <button type="button" class="seed-import-button" id="importSeedButton">
-            <span id="importSeedLabel">导入种子</span>
-        </button>
-        <input type="file" id="seedFile" accept=".xlsx,.xls,.xlsm,.xlsb,.csv,.tsv,.txt" hidden>
-        <div class="seed-import-selection" id="seedFileSelection" hidden>
-            <span id="seedFileName"></span>
-            <button type="button" class="seed-import-remove" id="removeSeedFile" aria-label="关闭文件导入" title="关闭文件导入">×</button>
-        </div>
-        <p class="seed-import-error" id="seedFileError" role="status"></p>
     </div>
 
     <div class="container">
@@ -155,6 +146,17 @@
                         </div>
                     </div>
                 </fieldset>
+                <div class="checkbox-group seed-import-controls">
+                    <input type="checkbox" id="importSeedsEnabled">
+                    <label for="importSeedsEnabled">导入种子列表</label>
+                    <button type="button" class="btn-add-condition seed-import-button" id="importSeedButton" hidden>导入</button>
+                    <input type="file" id="seedFile" accept=".xlsx,.xls,.xlsm,.xlsb,.csv,.tsv,.txt" hidden>
+                    <div class="seed-import-selection" id="seedFileSelection" hidden>
+                        <span id="seedFileName"></span>
+                        <button type="button" class="seed-import-remove" id="removeSeedFile" aria-label="移除种子文件" title="移除种子文件">×</button>
+                    </div>
+                    <p class="seed-import-error" id="seedFileError" role="status" hidden></p>
+                </div>
                 <div class="form-row">
                     <div class="checkbox-group">
                         <input type="checkbox" id="useLegacy">
