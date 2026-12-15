@@ -5,8 +5,10 @@ let currentSearchUseLegacy = false;
 let seedDetailsCache = {};
 let nextStartSeed = 0;
 let savedStartSeed = 1;
-let currentStartSeedDisplay;
-let currentEndSeedDisplay;
+let currentSearch = null;
+let importedSeedFile = null;
+let isImportingSeeds = false;
+let currentCheckedCount = 0;
 
 let nextFairyIndex = 0;
 
@@ -20,6 +22,14 @@ let ALL_CART_ITEM_NAMES = [];
 
 const elements = {
     form: document.getElementById('searchForm'),
+    rangeSeedFields: document.getElementById('rangeSeedFields'),
+    importSeedsEnabled: document.getElementById('importSeedsEnabled'),
+    importSeedButton: document.getElementById('importSeedButton'),
+    seedFile: document.getElementById('seedFile'),
+    seedFileSelection: document.getElementById('seedFileSelection'),
+    seedFileName: document.getElementById('seedFileName'),
+    removeSeedFile: document.getElementById('removeSeedFile'),
+    seedFileError: document.getElementById('seedFileError'),
     searchBtn: document.getElementById('searchBtn'),
     progressSection: document.getElementById('progressSection'),
     resultsSection: document.getElementById('resultsSection'),
@@ -494,6 +504,8 @@ function initializeCartItemList() {
 
 // 最大输出种子数量
 function updateOutputLimitMax() {
+    if (elements.importSeedsEnabled.checked) return;
+
     const rangeSelect = document.getElementById('searchRange');
     const outputLimitInput = document.getElementById('outputLimit');
     const startSeedInput = document.getElementById('startSeed');
@@ -515,6 +527,76 @@ function updateOutputLimitMax() {
     }
 
 }
+
+function updateSeedSourceControls() {
+    const useFile = elements.importSeedsEnabled.checked;
+    const hasFile = importedSeedFile !== null;
+    elements.rangeSeedFields.disabled = useFile;
+    elements.importSeedsEnabled.disabled = isSearching;
+    elements.importSeedButton.hidden = !useFile || hasFile;
+    elements.importSeedButton.disabled = isSearching || isImportingSeeds;
+    elements.importSeedButton.textContent = isImportingSeeds ? '导入中…' : '导入';
+    elements.seedFileSelection.hidden = !hasFile;
+    elements.seedFileName.textContent = importedSeedFile?.name ?? '';
+    elements.seedFileName.title = elements.seedFileName.textContent;
+    elements.seedFileError.hidden = !useFile;
+    elements.removeSeedFile.disabled = isSearching;
+    elements.searchBtn.disabled = isImportingSeeds || (useFile && !hasFile);
+}
+
+elements.importSeedsEnabled.addEventListener('change', () => {
+    updateSeedSourceControls();
+    updateOutputLimitMax();
+});
+
+elements.importSeedButton.addEventListener('click', () => {
+    elements.seedFile.click();
+});
+
+elements.removeSeedFile.addEventListener('click', () => {
+    importedSeedFile = null;
+    updateSeedSourceControls();
+    const focusTarget = elements.importSeedsEnabled.checked ? elements.importSeedButton : elements.importSeedsEnabled;
+    focusTarget.focus();
+});
+
+elements.seedFile.addEventListener('change', async () => {
+    const file = elements.seedFile.files[0];
+    elements.seedFile.value = '';
+    if (!file || !elements.importSeedsEnabled.checked || isImportingSeeds || isSearching || importedSeedFile) return;
+
+    elements.seedFileError.textContent = '';
+    isImportingSeeds = true;
+    updateSeedSourceControls();
+    const form = new FormData();
+    form.append('file', file);
+    try {
+        const response = await fetch('http://localhost:5000/api/import-seeds', {
+            method: 'POST',
+            body: form
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.seeds?.length) {
+            const message = response.status === 413 ? '文件过大，请拆分后导入。' : '无法读取种子文件。';
+            throw new Error(result?.message || message);
+        }
+        importedSeedFile = { name: file.name, seeds: result.seeds };
+    } catch (error) {
+        elements.seedFileError.textContent = error instanceof TypeError
+            ? '无法连接搜种后端。'
+            : error.message;
+    } finally {
+        isImportingSeeds = false;
+        updateSeedSourceControls();
+        const shouldRestoreFocus = document.activeElement === document.body || document.activeElement === elements.importSeedButton;
+        if (elements.importSeedsEnabled.checked && shouldRestoreFocus) {
+            const focusTarget = importedSeedFile ? elements.removeSeedFile : elements.importSeedButton;
+            focusTarget.focus();
+        }
+    }
+});
+
+updateSeedSourceControls();
 
 document.addEventListener('DOMContentLoaded', function () {
 
@@ -595,11 +677,12 @@ function connectWebSocket() {
 function handleWebSocketMessage(data) {
     switch (data.type) {
         case 'start':
+            currentCheckedCount = 0;
             foundSeeds = [];
             elements.seedList.innerHTML = '';
             elements.resultsSection.style.display = 'block';
 
-            document.getElementById('searchRangeBadge').textContent = `种子范围: ${currentStartSeedDisplay.toLocaleString()}-${currentEndSeedDisplay.toLocaleString()}`;
+            document.getElementById('searchRangeBadge').textContent = currentSearch?.scope ?? `${data.total.toLocaleString()} 个候选种子`;
             document.getElementById('searchRangeBadge').style.display = 'inline-block';
             document.getElementById('analysisDetails').style.display = 'block';
             document.getElementById('analysisStoppedEarly').textContent = '?';
@@ -610,6 +693,7 @@ function handleWebSocketMessage(data) {
             break;
 
         case 'progress':
+            currentCheckedCount = data.checkedCount;
             elements.checkedCount.textContent = data.checkedCount.toLocaleString();
             elements.speed.textContent = data.speed.toLocaleString();
             //把这两个时间改为了新的格式化时间
@@ -663,14 +747,13 @@ function handleWebSocketMessage(data) {
                 ? `搜索已停止，共找到 ${data.totalFound} 个符合条件的种子`
                 : `搜索完成！找到 ${data.totalFound} 个符合条件的种子`;
             elements.statusMessage.className = 'status-message status-complete';
-            elements.searchBtn.disabled = false;
             elements.searchBtn.textContent = '🔍 开始搜索';
             elements.searchBtn.classList.remove('btn-stop');
             isSearching = false;
+            updateSeedSourceControls();
 
-            const loopSearch = document.getElementById('loopSearch').checked;
-            const rangeValue = document.getElementById('searchRange').value;
-            if (rangeValue === "max") {
+            const rangeValue = currentSearch?.rangeValue;
+            if (rangeValue === 'max') {
                 if (data.cancelled) {
                     // 手动停止：恢复搜索前的起始种子
                     document.getElementById('startSeed').value = savedStartSeed;
@@ -680,7 +763,7 @@ function handleWebSocketMessage(data) {
                     document.getElementById('startSeed').value = 1;
                     nextStartSeed = 1;
                 }
-            } else if (!data.cancelled && loopSearch) {
+            } else if (rangeValue && !data.cancelled && currentSearch.loopSearch) {
                 const searchRange = parseInt(rangeValue);
                 nextStartSeed += searchRange;
                 //顺手将计算好的新起点更新到输入框里
@@ -688,11 +771,10 @@ function handleWebSocketMessage(data) {
             }
 
             //判断有没有提前停止
-            const maxOutputLimit = parseInt(document.getElementById('outputLimit').value) || 0;
-            const hitLimit = (!data.cancelled && foundSeeds.length >= maxOutputLimit);
+            const isStoppedEarly = data.cancelled || (currentSearch && currentCheckedCount < currentSearch.total);
             const stopEl = document.getElementById('analysisStoppedEarly');
-            stopEl.textContent = hitLimit ? '是' : '否';
-            stopEl.style.color = hitLimit ? '#d32f2f' : '#333';
+            stopEl.textContent = isStoppedEarly ? '是' : '否';
+            stopEl.style.color = isStoppedEarly ? '#d32f2f' : '#333';
 
             updateResultsSummary();
             break;
@@ -731,8 +813,8 @@ function exportResultsToTxt() {
     content += "BUG反馈、新功能建议请联系作者：\n";
     content += "https://space.bilibili.com/349111916\n\n";
     content += `生成时间：${now.toLocaleString()}\n`;
-    content += `搜索范围：${document.getElementById('startSeed').value} - ${Math.min(parseInt(document.getElementById('startSeed').value) + (document.getElementById('searchRange').value === 'max' ? 2147483647 : parseInt(document.getElementById('searchRange').value)) - 1, 2147483647)}\n`;
-    content += `随机模式：${document.getElementById('useLegacy').checked ? "旧随机" : "新随机 "}\n`;
+    content += `种子来源：${currentSearch?.scope ?? '未知'}\n`;
+    content += `随机模式：${currentSearchUseLegacy ? "旧随机" : "新随机"}\n`;
     content += `共找到种子：${foundSeeds.length} 个\n\n`;
     content += "----------- 筛选条件清单 -----------\n";
 
@@ -849,10 +931,11 @@ elements.form.addEventListener('submit', async (e) => {
         return;
     }
 
-    const loopSearch = document.getElementById('loopSearch').checked;
+    const useImportedSeeds = elements.importSeedsEnabled.checked;
+    if (isImportingSeeds || (useImportedSeeds && !importedSeedFile)) return;
+
     const useLegacy = document.getElementById('useLegacy').checked;
-    currentSearchUseLegacy = useLegacy; // 保存当前搜索模式
-    const outputLimit = parseInt(document.getElementById('outputLimit').value); // 读取输出数量
+    const outputLimit = parseInt(document.getElementById('outputLimit').value);
 
     // 天气
     const weatherEnabled = elements.weatherEnabled.checked;
@@ -880,45 +963,6 @@ elements.form.addEventListener('submit', async (e) => {
     // 猪车
     const cartEnabled = elements.cartEnabled.checked;
     let cartConditionsData = [];
-
-    // 计算起始种子
-    const INT_MAX = Math.pow(2, 31) - 1; // 2147483647
-    //获取起始种子
-    let startSeedInput = document.getElementById('startSeed');
-    let rawStartSeed = parseInt(startSeedInput.value);
-
-    // 必须是数字
-    if (Number.isNaN(rawStartSeed)) {
-        alert("起始种子必须是数字");
-        return;
-    }
-    // 范围校验
-    if (rawStartSeed < 1 || rawStartSeed > INT_MAX) {
-    alert(`起始种子必须在 1 ~ ${INT_MAX} 之间`);
-    return;
-    }
-
-    // 将绝对安全的值写回输入框，并同步清理后台的脏缓存
-    let startSeed = rawStartSeed;
-    nextStartSeed = rawStartSeed; 
-    savedStartSeed = rawStartSeed; // 保存搜索前的起始种子，用于停止时恢复
-
-    // --- 处理搜索范围的数值计算 ---
-    let searchRange;
-    const rangeValue = document.getElementById('searchRange').value;
-
-    if (rangeValue === "max") {
-        // 如果选了最大，范围就是从当前起点到 INT_MAX 的距离
-        searchRange = INT_MAX - startSeed + 1;
-    } else {
-        searchRange = parseInt(rangeValue);
-    }
-
-    // 计算结束种子, 不超过最大值 (前端 JS 数字上限很大，加减绝对不会变成负数)
-    const endSeed = Math.min(startSeed - 1 + searchRange, INT_MAX);
-
-    currentStartSeedDisplay = startSeed;
-    currentEndSeedDisplay = endSeed;
 
     // 天气条件验证
     if (weatherEnabled) {
@@ -1094,16 +1138,48 @@ elements.form.addEventListener('submit', async (e) => {
         }
     }
 
+    let searchSource;
+    let searchDetails;
+    if (useImportedSeeds) {
+        const { name, seeds } = importedSeedFile;
+        searchSource = { seeds };
+        searchDetails = {
+            scope: `文件「${name}」`,
+            total: seeds.length
+        };
+    } else {
+        const maxSeed = 2147483647;
+        const startSeed = parseInt(document.getElementById('startSeed').value);
+        if (!Number.isInteger(startSeed) || startSeed < 1 || startSeed > maxSeed) {
+            alert(`起始种子必须是 1 到 ${maxSeed} 之间的整数。`);
+            return;
+        }
+
+        const rangeValue = document.getElementById('searchRange').value;
+        const endSeed = rangeValue === 'max' ? maxSeed : Math.min(startSeed - 1 + Number(rangeValue), maxSeed);
+        nextStartSeed = startSeed;
+        savedStartSeed = startSeed;
+        searchSource = { startSeed, endSeed };
+        searchDetails = {
+            scope: `种子范围 ${startSeed.toLocaleString()}–${endSeed.toLocaleString()}`,
+            total: endSeed - startSeed + 1,
+            rangeValue,
+            loopSearch: document.getElementById('loopSearch').checked
+        };
+    }
+
     // 显示进度区域
     elements.progressSection.style.display = 'block';
-    elements.resultsSection.style.display = 'block';
-    elements.searchBtn.disabled = false;
+    elements.resultsSection.style.display = 'none';
     elements.searchBtn.textContent = '⏹ 停止搜索';
     elements.searchBtn.classList.add('btn-stop');
     isSearching = true;
+    currentSearch = searchDetails;
+    currentSearchUseLegacy = useLegacy;
+    updateSeedSourceControls();
 
     // 更新状态消息(显示搜索范围)
-    elements.statusMessage.textContent = `正在搜索: ${startSeed.toLocaleString()}-${endSeed.toLocaleString()}`;
+    elements.statusMessage.textContent = `正在搜索 ${currentSearch.scope}`;
 
     elements.statusMessage.className = 'status-message status-searching';
     elements.progressBar.style.width = '0%';
@@ -1123,8 +1199,7 @@ elements.form.addEventListener('submit', async (e) => {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                startSeed,
-                endSeed,
+                ...searchSource,
                 useLegacyRandom: useLegacy,
                 weatherConditions: weatherConditionsData,
                 fairyConditions: fairyConditionsData,
@@ -1137,15 +1212,19 @@ elements.form.addEventListener('submit', async (e) => {
         });
 
         if (!response.ok) {
-            throw new Error('搜索请求失败');
+            const result = await response.json().catch(() => null);
+            throw new Error(result?.message || '搜索请求失败。');
         }
     } catch (error) {
         console.error('搜索错误:', error);
-        alert('搜索失败,请确保后端服务正在运行!');
-        elements.searchBtn.disabled = false;
+        const message = error instanceof TypeError ? '搜索失败，请确认后端服务正在运行。' : error.message;
+        elements.statusMessage.textContent = message;
+        elements.statusMessage.className = 'status-message';
+        alert(message);
         elements.searchBtn.textContent = '🔍 开始搜索';
         elements.searchBtn.classList.remove('btn-stop');
         isSearching = false;
+        updateSeedSourceControls();
     }
 });
 

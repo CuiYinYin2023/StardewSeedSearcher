@@ -4,6 +4,8 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml;
+using ExcelDataReader.Exceptions;
 using StardewSeedSearcher.Core;
 using System.Threading.Channels;
 using StardewSeedSearcher.Features;
@@ -165,14 +167,53 @@ namespace StardewSeedSearcher
                 return Results.Ok(seasons);
             });
 
+            app.MapPost("/api/import-seeds", (IFormFile file, CancellationToken cancellationToken) =>
+            {
+                if (file.Length == 0)
+                {
+                    return Results.BadRequest(new { message = "文件为空，请重新选择。" });
+                }
+
+                try
+                {
+                    using var stream = file.OpenReadStream();
+                    var seeds = SeedFileReader.Read(stream, file.FileName, cancellationToken);
+                    if (seeds.Length == 0)
+                    {
+                        return Results.BadRequest(new { message = "文件中没有可用的种子。" });
+                    }
+
+                    return Results.Ok(new { seeds });
+                }
+                catch (NotSupportedException ex)
+                {
+                    return Results.BadRequest(new { message = ex.Message });
+                }
+                catch (Exception ex) when (ex is ExcelReaderException or IOException or InvalidDataException or XmlException or FormatException or ArgumentException)
+                {
+                    return Results.BadRequest(new { message = "无法读取文件，请检查格式以及文件是否损坏或加密。" });
+                }
+            }).DisableAntiforgery();
+
             // 搜索 API
             app.MapPost("/api/search", async (SearchRequest request) =>
             {
+                var importedSeeds = request.Seeds?.Distinct().ToArray();
+                if (importedSeeds is not null && (importedSeeds.Length == 0 || importedSeeds.Any(seed => seed < 1)))
+                {
+                    return Results.BadRequest(new { message = "请提供至少一个有效的文件种子。" });
+                }
+
+                if (importedSeeds is null && (request.EndSeed < request.StartSeed || request.EndSeed > int.MaxValue))
+                {
+                    return Results.BadRequest(new { message = "搜索范围无效。" });
+                }
+
                 var weatherDetailsCache = new ConcurrentDictionary<int, WeatherDetailResult>();
                 var results = new List<int>();
                 var stopwatch = Stopwatch.StartNew();
-                int totalSeeds = (int)request.EndSeed - request.StartSeed + 1;
-                int checkedCount = 0;
+                long totalSeeds = importedSeeds?.LongLength ?? (request.EndSeed - request.StartSeed + 1);
+                long checkedCount = 0;
 
                 // 配置所有搜种功能
                 var features = InitializeFeatures(request);
@@ -235,7 +276,7 @@ namespace StardewSeedSearcher
                         .ToList();
 
                     // 使用 Partitioner 减少线程调度开销
-                    var rangePartitioner = Partitioner.Create(request.StartSeed, request.EndSeed + 1); // 左闭右开，item2必须大于item1
+                    var rangePartitioner = Partitioner.Create(0L, totalSeeds);
 
                     // 预留一个核心给 Channel 消费者以防止进度不能及时更新，单核时则不能避免
                     int degreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1);
@@ -249,13 +290,14 @@ namespace StardewSeedSearcher
                     {
                         Parallel.ForEach(rangePartitioner, parallelOptions, (range, state) =>
                         {
-                            for (long long_seed = range.Item1; long_seed < range.Item2; long_seed++) // 此处必须使用long防止溢出
+                            for (long index = range.Item1; index < range.Item2; index++)
                             {
                                 // 提前终止
                                 if (linkedCts.Token.IsCancellationRequested) break;
 
-                                // 转换类型
-                                int seed = (int)long_seed;
+                                int seed = importedSeeds is null
+                                    ? (int)(request.StartSeed + index)
+                                    : importedSeeds[(int)index];
 
                                 // 检查是否符合所有启用的功能条件
                                 bool allMatch = true;
@@ -269,7 +311,7 @@ namespace StardewSeedSearcher
                                     featurePassCounts.AddOrUpdate(feature.Name, 1, (key, val) => val + 1);
                                 }
 
-                                int localChecked = Interlocked.Increment(ref checkedCount);
+                                long localChecked = Interlocked.Increment(ref checkedCount);
 
                                 if (allMatch)
                                 {
@@ -313,12 +355,6 @@ namespace StardewSeedSearcher
                                         featureStats = stats
                                     }));
                                 }
-
-                                // 到达最大种子值
-                                if (seed == int.MaxValue) 
-                                {
-                                    break; 
-                                }
                             }
                         });
                     }
@@ -351,6 +387,7 @@ namespace StardewSeedSearcher
                 {
                     type = "progress",
                     checkedCount,
+                    total = totalSeeds,
                     progress = Math.Floor(finalProgress), // 这里也取整
                     speed = Math.Round(checkedCount / stopwatch.Elapsed.TotalSeconds, 0),
                     elapsed = Math.Round(stopwatch.Elapsed.TotalSeconds, 1),
@@ -615,6 +652,9 @@ namespace StardewSeedSearcher
     /// </summary>
     public class SearchRequest
     {
+        [JsonPropertyName("seeds")]
+        public int[]? Seeds { get; set; }
+
         [JsonPropertyName("startSeed")]
         public int StartSeed { get; set; }
 
